@@ -13,3 +13,7 @@ starlette==1.4.1
 typing-inspection==0.4.2
 typing_extensions==4.16.0
 uvicorn==0.52.1
+
+# Testing
+httpx==0.29.0
+pytest==9.1.1
