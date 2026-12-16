@@ -1,119 +1,91 @@
-def genre_counter(liked_movies, watched_movies):
-    genre_counts = {}
+from collections import Counter
 
-    #Count liked genres
-    for movie in liked_movies:
-        genres = movie.split(", ")
-        for genre in genres:
-            if genre in genre_counts:
-                genre_counts[genre] += 2
-            else:
-                genre_counts.update({genre: 2})
+# ---------- Scoring weights ----------
+# How much each interaction adds to (or takes from) the user's taste profile
+LIKE_WEIGHT = 2
+WATCH_WEIGHT = 1
+DISLIKE_WEIGHT = -2
 
-    #Count watched genres
-    for movie in watched_movies:
-        genres = movie.split(", ")
-        for genre in genres:
-            if genre in genre_counts:
-                genre_counts[genre] += 1
-            else:
-                genre_counts.update({genre: 1})
-    
-    return genre_counts
+# How much a matching director/actor counts compared with a matching genre
+DIRECTOR_MULTIPLIER = 2
+ACTOR_MULTIPLIER = 1.5
 
-def director_counter(user):
-    director_counts = {}
+
+def build_profile(user):
+    """Build a user's taste profile from their likes, watches and dislikes.
+
+    Returns three Counters (genre, director, actor -> weight). Watches only
+    affect genres, because watching a film says less about taste than liking it.
+    """
+    genre_counts = Counter()
+    director_counts = Counter()
+    actor_counts = Counter()
 
     for like in user.likes:
-        director = like.movie.director
-        if director in director_counts:
-            director_counts[director] += 1
-        else:
-            director_counts.update({director: 1})
-    
-    return director_counts
+        _add_movie(like.movie, LIKE_WEIGHT, genre_counts, director_counts, actor_counts, people_weight=1)
 
-def get_liked_actors(user):
-    liked_actors = []
-
-    for like in user.likes:
-        actors = like.movie.actors
-        liked_actors.append(actors)
-
-    return liked_actors
-
-def actor_counter(liked_actors):
-    actor_counts = {}
-
-    for actor_string in liked_actors:
-        actors = actor_string.split(", ")
-        for actor in actors:
-            if actor in actor_counts:
-                actor_counts[actor] += 1
-            else:
-                actor_counts.update({actor: 1})
-
-    print("actor_counts:", actor_counts)
-    return actor_counts
-
-def get_user_genres(user):
-    liked_movies = []
-    watched_movies = []
-
-    for like in user.likes:
-        genres = like.movie.genres
-        liked_movies.append(genres)
+    for dislike in user.dislikes:
+        _add_movie(dislike.movie, DISLIKE_WEIGHT, genre_counts, director_counts, actor_counts, people_weight=-1)
 
     for watch in user.watches:
-        genres = watch.movie.genres
-        watched_movies.append(genres)
+        for genre in watch.movie.genres:
+            genre_counts[genre.name] += WATCH_WEIGHT
 
-    return genre_counter(liked_movies, watched_movies)
+    return genre_counts, director_counts, actor_counts
 
 
-def score_movies(movie, genre_counts, director_counts, actor_counts):
+def _add_movie(movie, genre_weight, genre_counts, director_counts, actor_counts, people_weight):
+    for genre in movie.genres:
+        genre_counts[genre.name] += genre_weight
+
+    if movie.director:
+        director_counts[movie.director] += people_weight
+
+    for actor in movie.actors:
+        actor_counts[actor.name] += people_weight
+
+
+def score_movie(movie, genre_counts, director_counts, actor_counts):
+    """Score a movie against a taste profile. Higher means a better match."""
     score = 0
 
-    genres = movie.genres.split(", ")
-    director = movie.director
-    actors = movie.actors.split(", ")
+    for genre in movie.genres:
+        score += genre_counts.get(genre.name, 0)
 
-    for genre in genres:
-        if genre in genre_counts:
-            score += genre_counts[genre]
+    score += director_counts.get(movie.director, 0) * DIRECTOR_MULTIPLIER
 
-    if director in director_counts:
-        score += director_counts[director] * 2
-
-    for actor in actors:
-        if actor in actor_counts:
-            score += actor_counts[actor] * 1.5
+    for actor in movie.actors:
+        score += actor_counts.get(actor.name, 0) * ACTOR_MULTIPLIER
 
     return score
 
-def get_recommendations(movies, genre_counts, director_counts, actor_counts, user):
 
-    #Get watches / likes
-    watched_or_liked = set()
+def get_recommendations(movies, user, limit=5):
+    """Return the user's top `limit` movies as [{"movie": Movie, "score": float}].
 
-    for like in user.likes:
-        watched_or_liked.add(like.movie_id)
+    Movies the user has already liked, disliked or watched are skipped, as are
+    movies that don't score above zero (nothing in common with the user's taste).
+    """
+    genre_counts, director_counts, actor_counts = build_profile(user)
 
-    for watch in user.watches:
-        watched_or_liked.add(watch.movie_id)
+    seen = {i.movie_id for i in user.likes}
+    seen |= {i.movie_id for i in user.dislikes}
+    seen |= {i.movie_id for i in user.watches}
 
     recommendations = []
 
     for movie in movies:
-        if movie.id in watched_or_liked:
+        if movie.id in seen:
             continue
-        score = score_movies(movie, genre_counts, director_counts, actor_counts)
 
-        if score == 0:
+        score = score_movie(movie, genre_counts, director_counts, actor_counts)
+
+        if score <= 0:
             continue
 
         recommendations.append({"movie": movie, "score": score})
 
-    recommendations.sort(key=lambda x: x["score"], reverse=True)
+    # Highest score first; ties broken by title so results are predictable
+    recommendations.sort(key=lambda r: (-r["score"], r["movie"].title))
 
-    return recommendations[:5]
+    return recommendations[:limit]

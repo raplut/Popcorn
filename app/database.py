@@ -1,7 +1,10 @@
+import os
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
-DATABASE_URL = "sqlite:///./movies.db"
+# Can be overridden with an environment variable (e.g. to use a different database file)
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./movies.db")
 
 engine = create_engine(
     DATABASE_URL,
